@@ -2,7 +2,7 @@
 
 import 'dart:io';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sd_dos_dart/services/lang_service.dart';
 
 import '../models/jogador_status.dart';

@@ -1,6 +1,6 @@
 // lib/apps/logsplit_app.dart
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sd_dos_dart/services/lang_service.dart';
 
 import '../models/log_token.dart';

@@ -1,7 +1,6 @@
 // lib/apps/monitor_app.dart
 
-import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sd_dos_dart/services/lang_service.dart';
 
 class MonitorApp extends StatefulWidget {

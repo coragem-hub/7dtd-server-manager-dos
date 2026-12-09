@@ -1,11 +1,10 @@
 // lib/apps/netconfig_app.dart
 
-import 'dart:convert';
-
-import 'package:flutter/material.dart';
-import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sd_dos_dart/services/lang_service.dart';
+import 'package:sd_dos_dart/services/proxy_script_generator_service.dart';
 import 'package:sd_dos_dart/services/web_sync_service.dart';
+import 'package:sd_dos_dart/widgets/netconfig_ui_helpers.dart';
 
 class NetConfigApp extends StatefulWidget {
   final String ipInicial;
@@ -36,8 +35,8 @@ class NetConfigApp extends StatefulWidget {
 
 class _NetConfigAppState extends State<NetConfigApp> {
   static const Color _corFundo = Color(0xFF060D14);
-  static const Color _corDestaque = Color(0xFF38BDF8); // Azul Ciano Rede
-  static const Color _corInputFundo = Color(0xFF0D1B2A);
+  static const Color _corDestaque = NetConfigUiHelpers.corDestaque;
+  static const Color _corInputFundo = NetConfigUiHelpers.corInputFundo;
 
   int _abaAtual = 0; // 0 = Painel | 1 = Scripts (.py/.bat) | 2 = Web Sync
   String _mensagemStatus = "";
@@ -96,7 +95,6 @@ class _NetConfigAppState extends State<NetConfigApp> {
         : "8082";
     _wsTokenController.text = widget.tokenInicial;
 
-    // Carrega dados atuais do WebSyncService
     _webSyncAtivo = WebSyncService.instance.syncAtivo;
     _webSyncUrlController = TextEditingController(
       text: WebSyncService.instance.endpointUrl,
@@ -131,7 +129,6 @@ class _NetConfigAppState extends State<NetConfigApp> {
     });
   }
 
-  // Salva no SharedPreferences via main.dart e conecta
   Future<void> _salvarConfiguracaoPainel() async {
     if (_salvando) return;
 
@@ -155,13 +152,10 @@ class _NetConfigAppState extends State<NetConfigApp> {
       _exibirFeedback(tr('netconfig.feedback_connecting'));
     } finally {
       await Future.delayed(const Duration(milliseconds: 800));
-      if (mounted) {
-        setState(() => _salvando = false);
-      }
+      if (mounted) setState(() => _salvando = false);
     }
   }
 
-  // Salva configurações do Web Sync
   Future<void> _salvarWebSync({bool testarAgora = false}) async {
     final url = _webSyncUrlController.text.trim();
     final token = _webSyncTokenController.text.trim();
@@ -186,7 +180,6 @@ class _NetConfigAppState extends State<NetConfigApp> {
       return;
     }
 
-    // Executa envio imediato para teste
     setState(() => _testandoWebSync = true);
     try {
       final bool estadoAnterior = WebSyncService.instance.syncAtivo;
@@ -198,274 +191,54 @@ class _NetConfigAppState extends State<NetConfigApp> {
 
       WebSyncService.instance.syncAtivo = estadoAnterior;
 
-      if (sucesso) {
-        _exibirFeedback(tr('netconfig.feedback_websync_test_ok'));
-      } else {
-        _exibirFeedback(tr('netconfig.feedback_websync_test_err'), erro: true);
-      }
+      _exibirFeedback(
+        sucesso
+            ? tr('netconfig.feedback_websync_test_ok')
+            : tr('netconfig.feedback_websync_test_err'),
+        erro: !sucesso,
+      );
     } finally {
-      if (mounted) {
-        setState(() => _testandoWebSync = false);
-      }
+      if (mounted) setState(() => _testandoWebSync = false);
     }
   }
 
-  // Gera e salva o arquivo Python (.py)
   Future<void> _gerarArquivoPython() async {
     final sdtdHost = _sdtdHostController.text.trim();
-    final sdtdPort = int.tryParse(_sdtdPortController.text.trim()) ?? 8081;
     final sdtdPass = _sdtdPassController.text.trim();
-    final wsHost = _wsHostController.text.trim();
-    final wsPort = int.tryParse(_wsPortController.text.trim()) ?? 8082;
     final wsToken = _wsTokenController.text.trim();
-    final nomeArquivo = _nomeArquivoPyController.text.trim().isEmpty
-        ? "WebsocketsExample.py"
-        : _nomeArquivoPyController.text.trim();
 
     if (sdtdHost.isEmpty || sdtdPass.isEmpty || wsToken.isEmpty) {
       _exibirFeedback(tr('netconfig.feedback_fill_script'), erro: true);
       return;
     }
 
-    final conteudoPy =
-        '''import asyncio
-import websockets
-from urllib.parse import urlparse, parse_qs
-
-# --- 7 DAYS TO DIE (TELNET) ---
-SDTD_HOST = "$sdtdHost"
-SDTD_PORT = $sdtdPort
-SDTD_PASSWORD = "$sdtdPass"
-
-# --- WEBSOCKET SERVER (UI BRIDGE) ---
-WS_HOST = "$wsHost"
-WS_PORT = $wsPort
-WS_TOKEN = "$wsToken"
-
-jogo_reader = None
-jogo_writer = None
-interfaces_conectadas = set()
-
-async def conectar_ao_jogo():
-    global jogo_reader, jogo_writer
-    
-    while True:
-        try:
-            print(f"${tr('proxy_script.py_connecting')}")
-            jogo_reader, jogo_writer = await asyncio.open_connection(SDTD_HOST, SDTD_PORT)
-            
-            jogo_writer.write((SDTD_PASSWORD + "\\r\\n").encode('utf-8'))
-            await jogo_writer.drain()
-            await asyncio.sleep(0.6)
-            
-            if not jogo_reader.at_eof():
-                await jogo_reader.read(4096)
-                
-            jogo_writer.write("logson\\r\\n".encode('utf-8'))
-            await jogo_writer.drain()
-            print("${tr('proxy_script.py_connected')}")
-            
-            buffer_residual = ""
-            
-            while True:
-                dados = await jogo_reader.read(4096)
-                if not dados:
-                    break
-                
-                buffer_residual += dados.decode('utf-8', errors='ignore')
-                linhas = buffer_residual.split("\\n")
-                buffer_residual = linhas.pop()
-                
-                for linha_completa in linhas:
-                    linha_limpa = linha_completa.strip()
-                    if linha_limpa and interfaces_conectadas:
-                        await asyncio.gather(
-                            *[asyncio.create_task(cliente.send(linha_limpa)) for cliente in interfaces_conectadas],
-                            return_exceptions=True
-                        )
-                    
-        except Exception as e:
-            print(f"${tr('proxy_script.py_conn_error')}")
-            
-        if jogo_writer:
-            jogo_writer.close()
-            try:
-                await jogo_writer.wait_closed()
-            except Exception:
-                pass
-        await asyncio.sleep(5)
-
-async def gerenciar_interface(websocket):
-    global jogo_writer
-    
-    url_info = urlparse(websocket.request.path)
-    parametros = parse_qs(url_info.query)
-    
-    lista_token = parametros.get("token", [None])
-    token_recebido = lista_token[0]
-    
-    if token_recebido != WS_TOKEN:
-        print("${tr('proxy_script.py_blocked')}")
-        await websocket.close(code=4001, reason="Authentication failed: Invalid Token")
-return
-interfaces_conectadas.add(websocket)
-print(f"${tr('proxy_script.py_client_connected')}")
-try:
-async for mensagem in websocket:
-comando = mensagem.strip()
-if jogo_writer and not jogo_writer.is_closing():
-print(f"${tr('proxy_script.py_cmd_injected')}")
-jogo_writer.write((comando + "\r\n").encode('utf-8'))
-await jogo_writer.drain()
-else:
-await websocket.send("${tr('proxy_script.py_err_not_connected')}")
-except websockets.exceptions.ConnectionClosed:
-pass
-finally:
-if websocket in interfaces_conectadas:
-interfaces_conectadas.remove(websocket)
-print(f"${tr('proxy_script.py_client_disconnected')}")
-async def main():
-server = await websockets.serve(
-gerenciar_interface,
-WS_HOST,
-WS_PORT,
-ping_interval=10,
-ping_timeout=5,
-)
-print(f"${tr('proxy_script.py_listening')}")
-asyncio.create_task(conectar_ao_jogo())
-await server.wait_closed()
-if name == "main":
-try:
-asyncio.run(main())
-except KeyboardInterrupt:
-print("\n${tr('proxy_script.py_stopped')}")
-''';
-    final uriDestino = await FilePicker.saveFile(
-      dialogTitle: tr('netconfig.dialog_save_py'),
-      fileName: nomeArquivo.endsWith('.py') ? nomeArquivo : '$nomeArquivo.py',
-      bytes: utf8.encode(conteudoPy),
+    final salvo = await ProxyScriptGeneratorService.gerarArquivoPython(
+      sdtdHost: sdtdHost,
+      sdtdPort: int.tryParse(_sdtdPortController.text.trim()) ?? 8081,
+      sdtdPass: sdtdPass,
+      wsHost: _wsHostController.text.trim(),
+      wsPort: int.tryParse(_wsPortController.text.trim()) ?? 8082,
+      wsToken: wsToken,
+      nomeArquivo: _nomeArquivoPyController.text,
     );
-    if (uriDestino != null) {
-      _exibirFeedback(tr('netconfig.feedback_py_saved'));
-    }
+
+    if (salvo) _exibirFeedback(tr('netconfig.feedback_py_saved'));
   }
 
-  // Gera e salva o inicializador Windows (.bat)
-  Future _gerarArquivoBat() async {
-    final nomePy = _nomeArquivoPyController.text.trim().isEmpty
-        ? "WebsocketsExample.py"
-        : _nomeArquivoPyController.text.trim();
-    final nomePyFinal = nomePy.endsWith('.py') ? nomePy : '$nomePy.py';
-    String blocoDiretorio = "";
-    if (_usarCaminhoManualBat) {
-      final pasta = _caminhoPastaBatController.text.trim();
-      if (pasta.isEmpty) {
-        _exibirFeedback(
-          tr('netconfig.feedback_bat_folder_missing'),
-          erro: true,
-        );
-        return;
-      }
-      String comandoDrive = "";
-      if (pasta.length >= 2 && pasta[1] == ':') {
-        comandoDrive = "${pasta.substring(0, 2)}\n";
-      }
-      blocoDiretorio = '${comandoDrive}cd /d "$pasta"';
-    } else {
-      blocoDiretorio = 'cd /d "%~dp0"';
+  Future<void> _gerarArquivoBat() async {
+    if (_usarCaminhoManualBat &&
+        _caminhoPastaBatController.text.trim().isEmpty) {
+      _exibirFeedback(tr('netconfig.feedback_bat_folder_missing'), erro: true);
+      return;
     }
-    final conteudoBat =
-        '''@echo off
-title SD-DOS WebSocket Proxy Bridge
-color 0A
-$blocoDiretorio
-echo ${tr('proxy_script.bat_starting')}
-python "$nomePyFinal"
-pause
-''';
-    final uriDestino = await FilePicker.saveFile(
-      dialogTitle: tr('netconfig.dialog_save_bat'),
-      fileName: 'IniciarProxy_SDDOS.bat',
-      bytes: utf8.encode(conteudoBat),
-    );
-    if (uriDestino != null) {
-      _exibirFeedback(tr('netconfig.feedback_bat_saved'));
-    }
-  }
 
-  Widget _buildIconeAjuda({required String titulo, required String mensagem}) {
-    return Tooltip(
-      message: mensagem,
-      padding: const EdgeInsets.all(10),
-      margin: const EdgeInsets.symmetric(horizontal: 20),
-      textStyle: const TextStyle(fontSize: 12, color: Colors.white),
-      decoration: BoxDecoration(
-        color: const Color(0xFF1E1E1E),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: _corDestaque.withValues(alpha: 0.7)),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(12),
-        onTap: () {
-          showDialog(
-            context: context,
-            builder: (context) => AlertDialog(
-              backgroundColor: const Color(0xFF1A1A1A),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: _corDestaque.withValues(alpha: 0.5)),
-              ),
-              title: Row(
-                children: [
-                  Icon(Icons.info_outline, color: _corDestaque, size: 20),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      titulo,
-                      style: const TextStyle(
-                        color: _corDestaque,
-                        fontSize: 14,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              content: Text(
-                mensagem,
-                style: const TextStyle(
-                  color: Colors.white70,
-                  fontSize: 13,
-                  height: 1.4,
-                ),
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.pop(context),
-                  child: Text(
-                    tr('netconfig.btn_understood'),
-                    style: const TextStyle(
-                      color: _corDestaque,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(4),
-          child: Icon(
-            Icons.help_outline,
-            size: 15,
-            color: _corDestaque.withValues(alpha: 0.8),
-          ),
-        ),
-      ),
+    final salvo = await ProxyScriptGeneratorService.gerarArquivoBat(
+      nomeArquivoPy: _nomeArquivoPyController.text,
+      usarCaminhoManual: _usarCaminhoManualBat,
+      caminhoPastaManual: _caminhoPastaBatController.text,
     );
+
+    if (salvo) _exibirFeedback(tr('netconfig.feedback_bat_saved'));
   }
 
   @override
@@ -474,7 +247,6 @@ pause
       color: _corFundo,
       child: Column(
         children: [
-          // BARRA SUPERIOR DE ABAS
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
             decoration: BoxDecoration(
@@ -485,25 +257,36 @@ pause
             ),
             child: Row(
               children: [
-                _buildBotaoAba(
-                  indice: 0,
+                NetConfigUiHelpers.buildBotaoAba(
+                  ativo: _abaAtual == 0,
                   icone: Icons.settings_ethernet,
                   titulo: tr('netconfig.tab_connection'),
+                  onTap: () => setState(() {
+                    _abaAtual = 0;
+                    _mensagemStatus = "";
+                  }),
                 ),
                 const SizedBox(width: 6),
-                _buildBotaoAba(
-                  indice: 1,
+                NetConfigUiHelpers.buildBotaoAba(
+                  ativo: _abaAtual == 1,
                   icone: Icons.build_circle_outlined,
                   titulo: tr('netconfig.tab_generator'),
+                  onTap: () => setState(() {
+                    _abaAtual = 1;
+                    _mensagemStatus = "";
+                  }),
                 ),
                 const SizedBox(width: 6),
-                _buildBotaoAba(
-                  indice: 2,
+                NetConfigUiHelpers.buildBotaoAba(
+                  ativo: _abaAtual == 2,
                   icone: Icons.cloud_upload_outlined,
                   titulo: tr('netconfig.tab_websync'),
+                  onTap: () => setState(() {
+                    _abaAtual = 2;
+                    _mensagemStatus = "";
+                  }),
                 ),
                 const Spacer(),
-                // Indicador de status da rede
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: 6,
@@ -537,7 +320,6 @@ pause
               ],
             ),
           ),
-          // CONTEÚDO DA ABA SELECIONADA
           Expanded(
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(14),
@@ -548,7 +330,6 @@ pause
                   : _buildAbaWebSync(),
             ),
           ),
-          // RODAPÉ DE FEEDBACK VISUAL
           if (_mensagemStatus.isNotEmpty)
             Container(
               width: double.infinity,
@@ -570,7 +351,6 @@ pause
     );
   }
 
-  // ABA 1: Configuração local de conexão com o Proxy
   Widget _buildAbaConexaoPainel() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -587,7 +367,8 @@ pause
               ),
             ),
             const SizedBox(width: 4),
-            _buildIconeAjuda(
+            NetConfigUiHelpers.buildIconeAjuda(
+              context,
               titulo: tr('netconfig.help_panel_title'),
               mensagem: tr('netconfig.help_panel_body'),
             ),
@@ -598,7 +379,7 @@ pause
           children: [
             Expanded(
               flex: 3,
-              child: _buildCampoTexto(
+              child: NetConfigUiHelpers.buildCampoTexto(
                 controller: _ipProxyController,
                 label: tr('netconfig.label_proxy_ip'),
                 oculto: _ocultarIpProxy,
@@ -609,7 +390,7 @@ pause
             const SizedBox(width: 10),
             Expanded(
               flex: 1,
-              child: _buildCampoTexto(
+              child: NetConfigUiHelpers.buildCampoTexto(
                 controller: _portaProxyController,
                 label: tr('netconfig.label_ws_port'),
                 tecladoNumerico: true,
@@ -618,7 +399,7 @@ pause
           ],
         ),
         const SizedBox(height: 12),
-        _buildCampoTexto(
+        NetConfigUiHelpers.buildCampoTexto(
           controller: _tokenProxyController,
           label: tr('netconfig.label_ws_token'),
           oculto: _ocultarTokenProxy,
@@ -660,7 +441,6 @@ pause
     );
   }
 
-  // ABA 2: Gerador de arquivos .py e .bat prontos para o servidor
   Widget _buildAbaGeradorScripts() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -676,7 +456,8 @@ pause
               ),
             ),
             const SizedBox(width: 6),
-            _buildIconeAjuda(
+            NetConfigUiHelpers.buildIconeAjuda(
+              context,
               titulo: tr('netconfig.help_telnet_title'),
               mensagem: tr('netconfig.help_telnet_body'),
             ),
@@ -687,7 +468,7 @@ pause
           children: [
             Expanded(
               flex: 3,
-              child: _buildCampoTexto(
+              child: NetConfigUiHelpers.buildCampoTexto(
                 controller: _sdtdHostController,
                 label: tr('netconfig.label_sdtd_ip'),
                 oculto: _ocultarSdtdHost,
@@ -698,7 +479,7 @@ pause
             const SizedBox(width: 8),
             Expanded(
               flex: 1,
-              child: _buildCampoTexto(
+              child: NetConfigUiHelpers.buildCampoTexto(
                 controller: _sdtdPortController,
                 label: tr('netconfig.label_telnet_port'),
                 tecladoNumerico: true,
@@ -707,7 +488,7 @@ pause
           ],
         ),
         const SizedBox(height: 8),
-        _buildCampoTexto(
+        NetConfigUiHelpers.buildCampoTexto(
           controller: _sdtdPassController,
           label: tr('netconfig.label_telnet_pass'),
           oculto: _ocultarSdtdPass,
@@ -726,7 +507,8 @@ pause
               ),
             ),
             const SizedBox(width: 6),
-            _buildIconeAjuda(
+            NetConfigUiHelpers.buildIconeAjuda(
+              context,
               titulo: tr('netconfig.help_ws_title'),
               mensagem: tr('netconfig.help_ws_body'),
             ),
@@ -737,7 +519,7 @@ pause
           children: [
             Expanded(
               flex: 2,
-              child: _buildCampoTexto(
+              child: NetConfigUiHelpers.buildCampoTexto(
                 controller: _wsHostController,
                 label: tr('netconfig.label_ws_listen'),
               ),
@@ -745,7 +527,7 @@ pause
             const SizedBox(width: 8),
             Expanded(
               flex: 1,
-              child: _buildCampoTexto(
+              child: NetConfigUiHelpers.buildCampoTexto(
                 controller: _wsPortController,
                 label: tr('netconfig.label_ws_port'),
                 tecladoNumerico: true,
@@ -754,7 +536,7 @@ pause
           ],
         ),
         const SizedBox(height: 8),
-        _buildCampoTexto(
+        NetConfigUiHelpers.buildCampoTexto(
           controller: _wsTokenController,
           label: tr('netconfig.label_create_token'),
           oculto: _ocultarWsToken,
@@ -773,19 +555,19 @@ pause
               ),
             ),
             const SizedBox(width: 6),
-            _buildIconeAjuda(
+            NetConfigUiHelpers.buildIconeAjuda(
+              context,
               titulo: tr('netconfig.help_bat_title'),
               mensagem: tr('netconfig.help_bat_body'),
             ),
           ],
         ),
         const SizedBox(height: 8),
-        _buildCampoTexto(
+        NetConfigUiHelpers.buildCampoTexto(
           controller: _nomeArquivoPyController,
           label: tr('netconfig.label_py_filename'),
         ),
         const SizedBox(height: 6),
-        // Seletor: Mesma pasta do script (padrão) vs Caminho manual
         InkWell(
           onTap: () =>
               setState(() => _usarCaminhoManualBat = !_usarCaminhoManualBat),
@@ -804,9 +586,8 @@ pause
                     side: BorderSide(
                       color: _corDestaque.withValues(alpha: 0.6),
                     ),
-                    onChanged: (valor) {
-                      setState(() => _usarCaminhoManualBat = valor ?? false);
-                    },
+                    onChanged: (valor) =>
+                        setState(() => _usarCaminhoManualBat = valor ?? false),
                   ),
                 ),
                 const SizedBox(width: 8),
@@ -829,7 +610,7 @@ pause
         ),
         if (_usarCaminhoManualBat) ...[
           const SizedBox(height: 8),
-          _buildCampoTexto(
+          NetConfigUiHelpers.buildCampoTexto(
             controller: _caminhoPastaBatController,
             label: tr('netconfig.label_py_folder'),
           ),
@@ -880,7 +661,6 @@ pause
     );
   }
 
-  // ABA 3: Sincronização HTTP (Nuvem / Contadores do Site)
   Widget _buildAbaWebSync() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -889,7 +669,7 @@ pause
           children: [
             Text(
               tr('netconfig.sec_websync_title'),
-              style: TextStyle(
+              style: const TextStyle(
                 color: _corDestaque,
                 fontSize: 11,
                 fontWeight: FontWeight.bold,
@@ -897,7 +677,8 @@ pause
               ),
             ),
             const SizedBox(width: 4),
-            _buildIconeAjuda(
+            NetConfigUiHelpers.buildIconeAjuda(
+              context,
               titulo: tr('netconfig.help_websync_title'),
               mensagem: tr('netconfig.help_websync_body'),
             ),
@@ -933,20 +714,18 @@ pause
               Switch(
                 value: _webSyncAtivo,
                 activeThumbColor: const Color(0xFF39FF14),
-                onChanged: (valor) {
-                  setState(() => _webSyncAtivo = valor);
-                },
+                onChanged: (valor) => setState(() => _webSyncAtivo = valor),
               ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        _buildCampoTexto(
+        NetConfigUiHelpers.buildCampoTexto(
           controller: _webSyncUrlController,
           label: tr('netconfig.label_websync_url'),
         ),
         const SizedBox(height: 12),
-        _buildCampoTexto(
+        NetConfigUiHelpers.buildCampoTexto(
           controller: _webSyncTokenController,
           label: tr('netconfig.label_websync_token'),
           oculto: _ocultarWebSyncToken,
@@ -967,7 +746,10 @@ pause
                 icon: const Icon(Icons.save_alt, size: 16),
                 label: Text(
                   tr('netconfig.btn_save_websync'),
-                  style: TextStyle(fontWeight: FontWeight.bold, fontSize: 10),
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    fontSize: 10,
+                  ),
                 ),
               ),
             ),
@@ -1006,106 +788,6 @@ pause
           ],
         ),
       ],
-    );
-  }
-
-  Widget _buildBotaoAba({
-    required int indice,
-    required IconData icone,
-    required String titulo,
-  }) {
-    final ativo = _abaAtual == indice;
-    return InkWell(
-      onTap: () => setState(() {
-        _abaAtual = indice;
-        _mensagemStatus = "";
-      }),
-      borderRadius: BorderRadius.circular(4),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 5),
-        decoration: BoxDecoration(
-          color: ativo
-              ? _corDestaque.withValues(alpha: 0.2)
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(4),
-          border: Border.all(
-            color: ativo ? _corDestaque : Colors.white24,
-            width: 0.8,
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(icone, size: 13, color: ativo ? _corDestaque : Colors.white54),
-            const SizedBox(width: 4),
-            Text(
-              titulo,
-              style: TextStyle(
-                color: ativo ? _corDestaque : Colors.white54,
-                fontSize: 10,
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCampoTexto({
-    required TextEditingController controller,
-    required String label,
-    bool oculto = false,
-    bool tecladoNumerico = false,
-    VoidCallback? onAlternarVisibilidade,
-  }) {
-    return TextField(
-      controller: controller,
-      obscureText: oculto,
-      keyboardType: tecladoNumerico ? TextInputType.number : TextInputType.text,
-      style: const TextStyle(
-        color: Colors.white,
-        fontFamily: 'CustomFontA',
-        fontSize: 12,
-      ),
-      decoration: InputDecoration(
-        labelText: label,
-        labelStyle: TextStyle(
-          color: _corDestaque.withValues(alpha: 0.7),
-          fontSize: 11,
-        ),
-        isDense: true,
-        filled: true,
-        fillColor: _corInputFundo,
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 10,
-          vertical: 10,
-        ),
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(4),
-          borderSide: BorderSide(color: _corDestaque.withValues(alpha: 0.3)),
-        ),
-        enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(4),
-          borderSide: BorderSide(color: _corDestaque.withValues(alpha: 0.25)),
-        ),
-        focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(4),
-          borderSide: const BorderSide(color: _corDestaque),
-        ),
-        suffixIcon: onAlternarVisibilidade != null
-            ? IconButton(
-                icon: Icon(
-                  oculto ? Icons.visibility_off : Icons.visibility,
-                  color: _corDestaque.withValues(alpha: 0.7),
-                  size: 16,
-                ),
-                tooltip: oculto
-                    ? tr('netconfig.tooltip_show')
-                    : tr('netconfig.tooltip_hide'),
-                onPressed: onAlternarVisibilidade,
-              )
-            : null,
-      ),
     );
   }
 }
