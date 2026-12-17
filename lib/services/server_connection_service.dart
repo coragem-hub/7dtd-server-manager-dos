@@ -8,6 +8,8 @@ import 'package:sd_dos_dart/models/jogador_status.dart';
 import 'package:sd_dos_dart/models/log_token.dart';
 import 'package:sd_dos_dart/services/lang_service.dart';
 import 'package:sd_dos_dart/services/player_storage_service.dart';
+import 'package:sd_dos_dart/models/base_protecao.dart';
+import 'package:sd_dos_dart/services/base_storage_service.dart';
 
 class ServerConnectionService extends ChangeNotifier {
   static final ServerConnectionService instance = ServerConnectionService._();
@@ -34,6 +36,22 @@ class ServerConnectionService extends ChangeNotifier {
   final List<JogadorStatus> jogadoresOnline = [];
   final List<JogadorStatus> jogadoresHistorico = [];
   int _contadorCiclosLp = 0;
+
+  // Estado temporário para leitura multi-linha do comando 'llp'
+  String? _llpProprietarioNomeAtual;
+  String? _llpProprietarioIdAtual;
+  bool _llpProtegidaAtual = false;
+  double _llpMultiplicadorAtual = 1.0;
+  int _llpCoordenadasRestantes = 0;
+
+  final RegExp _llpHeaderRegex = RegExp(
+    r'Player\s+"(.*?)\s*\(([^)]+)\)"\s+owns\s+(\d+)\s+keystones\s+\(protected:\s+(True|False),\s+current hardness multiplier:\s+([\d.]+)\)',
+    caseSensitive: false,
+  );
+
+  final RegExp _llpCoordRegex = RegExp(
+    r'^\s*\(([-\d.]+),\s*([-\d.]+),\s*([-\d.]+)\)\s*$',
+  );
 
   // Callback opcional para avisar a UI quando novos logs chegarem (ex: auto-scroll)
   VoidCallback? onNovoLogRecebido;
@@ -327,6 +345,78 @@ class ServerConnectionService extends ChangeNotifier {
       return;
     }
     LogToken tokenTratado;
+
+    // REGRA 2.1: Cabeçalho do comando 'llp'
+    if (_llpHeaderRegex.hasMatch(linhaBruta)) {
+      final match = _llpHeaderRegex.firstMatch(linhaBruta)!;
+      final nomeBruto = match.group(1)!.trim();
+      final eosId = match.group(2)!.trim();
+      final qtdBases = int.tryParse(match.group(3)!) ?? 0;
+      final protegida = match.group(4)!.toLowerCase() == 'true';
+      final multiplicador = double.tryParse(match.group(5)!) ?? 1.0;
+
+      _llpProprietarioNomeAtual = nomeBruto.isEmpty ? eosId : nomeBruto;
+      _llpProprietarioIdAtual = eosId;
+      _llpProtegidaAtual = protegida;
+      _llpMultiplicadorAtual = multiplicador;
+      _llpCoordenadasRestantes = qtdBases;
+
+      _adicionarLogBruto(linhaBruta);
+      notifyListeners();
+      onNovoLogRecebido?.call();
+      return;
+    }
+
+    // REGRA 2.2: Coordenadas de cada base do jogador atual no 'llp'
+    if (_llpCoordenadasRestantes > 0 &&
+        _llpCoordRegex.hasMatch(linhaBruta.trim())) {
+      final match = _llpCoordRegex.firstMatch(linhaBruta.trim())!;
+      final bx = double.parse(match.group(1)!);
+      final by = double.parse(match.group(2)!);
+      final bz = double.parse(match.group(3)!);
+
+      final baseId = BaseProtecao.gerarId(_llpProprietarioIdAtual!, bx, by, bz);
+      final ehPve = BaseStorageService.verificarSeEhZonaPve(
+        bx,
+        bz,
+        retangulosPve,
+      );
+
+      final base = BaseProtecao(
+        id: baseId,
+        proprietarioId: _llpProprietarioIdAtual!,
+        proprietarioNome: _llpProprietarioNomeAtual!,
+        x: bx,
+        y: by,
+        z: bz,
+        protegida: _llpProtegidaAtual,
+        multiplicador: _llpMultiplicadorAtual,
+        ehZonaPve: ehPve,
+      );
+
+      BaseStorageService.instance.registrarOuAtualizar(base);
+      _llpCoordenadasRestantes--;
+
+      final zonaLabel = ehPve ? 'PVE' : 'PVP';
+      final statusTexto = _llpProtegidaAtual
+          ? 'Ativa (${_llpMultiplicadorAtual}x)'
+          : 'Inativa';
+      final tokenLLP = LogToken(
+        linhaPura: linhaBruta,
+        tag: "[LLP]",
+        mensagemLimpa:
+            "🛡️ Base [$zonaLabel] de $_llpProprietarioNomeAtual em (${bx.toInt()}, ${by.toInt()}, ${bz.toInt()}) | Proteção: $statusTexto",
+        corTag: ehPve ? Colors.greenAccent : Colors.tealAccent,
+        icone: Icons.security,
+      );
+
+      _adicionarLogBruto(linhaBruta);
+      _adicionarLogSplit(tokenLLP);
+      notifyListeners();
+      onNovoLogRecebido?.call();
+      return;
+    }
+
     // REGRA 3: Conexão e Desconexão de Jogadores
     if (linhaBruta.contains("joined the game") ||
         linhaBruta.contains("left the game")) {

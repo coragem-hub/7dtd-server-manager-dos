@@ -11,6 +11,7 @@ import 'package:sd_dos_dart/services/web_sync_service.dart';
 import 'package:sd_dos_dart/services/server_connection_service.dart';
 import 'package:sd_dos_dart/widgets/floating_window.dart';
 import 'package:sd_dos_dart/widgets/taskbar_widget.dart';
+import 'package:sd_dos_dart/services/base_storage_service.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -104,6 +105,7 @@ class _DashboardPageState extends State<DashboardPage> {
 
   Future<void> _carregarConfiguracoesEConectar() async {
     await PlayerStorageService.instance.carregarDoDisco();
+    await BaseStorageService.instance.carregarDoDisco(_server.retangulosPve);
     await WebSyncService.instance.carregarConfiguracoes();
     final temConfig = await _server.inicializar();
 
@@ -119,6 +121,7 @@ class _DashboardPageState extends State<DashboardPage> {
     _comandoController.dispose();
     _scrollFundoController.dispose();
     PlayerStorageService.instance.salvarImediatamente();
+    BaseStorageService.instance.salvarImediatamente();
     WebSyncService.instance.pararSincronizacao();
     super.dispose();
   }
@@ -155,8 +158,12 @@ class _DashboardPageState extends State<DashboardPage> {
   void _trazerParaFrente(String id) {
     if (_ordemFoco.last != id) {
       setState(() {
-        _ordemFoco.remove(id); // Remove o ID do aplicativo da lista _ordemFoco, se estiver presente.
-        _ordemFoco.add(id); // Adiciona o ID do aplicativo ao final da lista _ordemFoco, tornando-o o aplicativo em primeiro plano.
+        _ordemFoco.remove(
+          id,
+        ); // Remove o ID do aplicativo da lista _ordemFoco, se estiver presente.
+        _ordemFoco.add(
+          id,
+        ); // Adiciona o ID do aplicativo ao final da lista _ordemFoco, tornando-o o aplicativo em primeiro plano.
       });
     }
   }

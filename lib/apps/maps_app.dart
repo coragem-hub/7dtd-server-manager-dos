@@ -3,6 +3,8 @@
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:sd_dos_dart/models/base_protecao.dart';
+import 'package:sd_dos_dart/services/base_storage_service.dart';
 import 'package:sd_dos_dart/services/lang_service.dart';
 
 import '../models/jogador_status.dart';
@@ -34,6 +36,7 @@ class _MapsAppState extends State<MapsApp> {
   // Controle de Camadas e Escala
   bool _mostrarCamadaPve = true;
   bool _mostrarCamadaPlayers = true;
+  bool _mostrarCamadaBases = true;
   late double _tamanhoMundoAtual;
   String? _caminhoMapaCustomizado;
 
@@ -51,6 +54,22 @@ class _MapsAppState extends State<MapsApp> {
   double _converterZParaPixel(double zJogo, double tamanhoBox) {
     final metade = _tamanhoMundoAtual / 2.0;
     return ((metade - zJogo) / _tamanhoMundoAtual) * tamanhoBox;
+  }
+
+  String _montarTooltipBase(BaseProtecao base) {
+    final zona = base.ehZonaPve ? 'PVE' : 'PVP';
+    final status = base.protegida
+        ? 'Ativa (${base.multiplicador}x)'
+        : 'Inativa';
+    final permitidosTexto = base.permitidos.isEmpty
+        ? 'Nenhum'
+        : base.permitidos.join(', ');
+
+    return '🛡️ Base ($zona)\n'
+        'Dono: ${base.proprietarioNome}\n'
+        'Pos: (${base.x.toInt()}, ${base.y.toInt()}, ${base.z.toInt()})\n'
+        'Proteção: $status\n'
+        'Permitidos: $permitidosTexto';
   }
 
   void _abrirDialogoCarregarMapa() {
@@ -158,6 +177,9 @@ class _MapsAppState extends State<MapsApp> {
 
   @override
   Widget build(BuildContext context) {
+    final basesAtivas = BaseStorageService.instance.todasBasesAtivas;
+    final raioClaim = BaseStorageService.instance.raioClaim;
+
     return Container(
       color: _corFundo,
       child: Row(
@@ -202,6 +224,18 @@ class _MapsAppState extends State<MapsApp> {
                         corAtiva: _corDestaque,
                         onTap: () => setState(
                           () => _mostrarCamadaPlayers = !_mostrarCamadaPlayers,
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+
+                      // Botão Camada Bases
+                      _buildBotaoCamada(
+                        icone: Icons.home_work_outlined,
+                        label: 'Bases',
+                        ativo: _mostrarCamadaBases,
+                        corAtiva: Colors.amberAccent,
+                        onTap: () => setState(
+                          () => _mostrarCamadaBases = !_mostrarCamadaBases,
                         ),
                       ),
                       const Spacer(),
@@ -256,7 +290,6 @@ class _MapsAppState extends State<MapsApp> {
                     ],
                   ),
                 ),
-
                 // ÁREA INTERATIVA DO MAPA QUADRADO
                 Expanded(
                   child: ClipRect(
@@ -273,7 +306,7 @@ class _MapsAppState extends State<MapsApp> {
                               return Stack(
                                 clipBehavior: Clip.none,
                                 children: [
-                                  // CAMADA 0: Imagem Base do Mapa preenchendo 100% do quadrado
+                                  // CAMADA 0: Imagem Base do Mapa
                                   Positioned.fill(
                                     child: _caminhoMapaCustomizado != null
                                         ? Image.file(
@@ -289,7 +322,6 @@ class _MapsAppState extends State<MapsApp> {
                                                 _buildErroMapa(),
                                           ),
                                   ),
-
                                   // CAMADA 1: Retângulos de Zona PVE
                                   if (_mostrarCamadaPve)
                                     ...widget.retangulosPve.map((limites) {
@@ -335,7 +367,59 @@ class _MapsAppState extends State<MapsApp> {
                                         ),
                                       );
                                     }),
-                                  // CAMADA 2: Pinos dos Jogadores Online
+                                  // CAMADA 2: Quadrados das Bases (PVE = Verde, PVP = Vermelho)
+                                  if (_mostrarCamadaBases)
+                                    ...basesAtivas.map((base) {
+                                      final limites = base.obterRetangulo(
+                                        raioClaim,
+                                      );
+                                      final left = _converterXParaPixel(
+                                        limites[0],
+                                        tamanhoBox,
+                                      );
+                                      final right = _converterXParaPixel(
+                                        limites[1],
+                                        tamanhoBox,
+                                      );
+                                      final top = _converterZParaPixel(
+                                        limites[3],
+                                        tamanhoBox,
+                                      );
+                                      final bottom = _converterZParaPixel(
+                                        limites[2],
+                                        tamanhoBox,
+                                      );
+                                      final corBase = base.ehZonaPve
+                                          ? Colors.greenAccent
+                                          : Colors.redAccent;
+                                      return Positioned(
+                                        left: left,
+                                        top: top,
+                                        width: (right - left).clamp(
+                                          3.0,
+                                          tamanhoBox,
+                                        ),
+                                        height: (bottom - top).clamp(
+                                          3.0,
+                                          tamanhoBox,
+                                        ),
+                                        child: Tooltip(
+                                          message: _montarTooltipBase(base),
+                                          child: Container(
+                                            decoration: BoxDecoration(
+                                              color: corBase.withValues(
+                                                alpha: 0.25,
+                                              ),
+                                              border: Border.all(
+                                                color: corBase,
+                                                width: 1.0,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      );
+                                    }),
+                                  // CAMADA 3: Pinos dos Jogadores Online
                                   if (_mostrarCamadaPlayers)
                                     ...widget.playersOnline.map((player) {
                                       final px = _converterXParaPixel(
