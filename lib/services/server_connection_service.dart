@@ -10,6 +10,7 @@ import 'package:sd_dos_dart/services/lang_service.dart';
 import 'package:sd_dos_dart/services/player_storage_service.dart';
 import 'package:sd_dos_dart/models/base_protecao.dart';
 import 'package:sd_dos_dart/services/base_storage_service.dart';
+import 'package:sd_dos_dart/services/infracao_storage_service.dart';
 
 class ServerConnectionService extends ChangeNotifier {
   static final ServerConnectionService instance = ServerConnectionService._();
@@ -77,7 +78,7 @@ class ServerConnectionService extends ChangeNotifier {
   final _random = Random();
 
   final RegExp _lpRegex = RegExp(
-    r'id=(\d+),\s+([^,]+),\s+pos=\(([-\d.]+),\s+([-\d.]+),\s+([-\d.]+)\).*health=(\d+).*deaths=(\d+).*level=(\d+).*pltfmid=([^,]+).*ping=(\d+)',
+    r'id=(\d+),\s+([^,]+),\s+pos=\(([-\d.]+),\s+([-\d.]+),\s+([-\d.]+)\).*health=(\d+).*deaths=(\d+).*level=(\d+).*pltfmid=([^,]+)(?:,\s+crossid=([^,]+))?.*ping=(\d+)',
   );
 
   /// Carrega configurações salvas. Retorna `true` se já houver credenciais de rede.
@@ -151,6 +152,52 @@ class ServerConnectionService extends ChangeNotifier {
       if (!conectado || !identical(_channel, canal)) return;
       _executarCicloLp();
     });
+  }
+
+  void _verificarInvasaoBasePve(JogadorStatus jogador) {
+    if (jogador.zonaAtual != "PVE") return;
+
+    final raio = BaseStorageService.instance.raioClaim;
+    final basesPve = BaseStorageService.instance.basesPveAtivas;
+
+    for (final base in basesPve) {
+      final dentroDaArea =
+          (jogador.x - base.x).abs() <= raio &&
+          (jogador.z - base.z).abs() <= raio;
+
+      if (dentroDaArea) {
+        // Cruzamento direto e único com a lista de permitidos (usando o platformId / número Steam)
+        if (!base.ehPermitido(jogador.platformId)) {
+          final infracao = InfracaoStorageService.instance
+              .registrarOuElevarNivel(
+                infratorId: jogador.platformId,
+                infratorNome: jogador.nome,
+                baseId: base.id,
+                proprietarioBaseId: base.proprietarioId,
+                proprietarioBaseNome: base.proprietarioNome,
+                tipo: "INVASAO",
+                x: jogador.x,
+                y: jogador.y,
+                z: jogador.z,
+              );
+
+          final textoAlerta =
+              '🚨 [INVASÃO NÍVEL ${infracao.nivel}] ${jogador.nome} na base de ${base.proprietarioNome} (${base.x.toInt()}, ${base.z.toInt()})';
+
+          final tokenInfracao = LogToken(
+            linhaPura: textoAlerta,
+            tag: "[INF]",
+            mensagemLimpa: textoAlerta,
+            corTag: Colors.redAccent,
+            icone: Icons.gpp_bad,
+          );
+
+          _adicionarLogSplit(tokenInfracao);
+          notifyListeners();
+          onNovoLogRecebido?.call();
+        }
+      }
+    }
   }
 
   void conectarAoProxy() async {
@@ -277,6 +324,12 @@ class ServerConnectionService extends ChangeNotifier {
         }
       }
 
+      final pltfmId = match.group(9)!.trim();
+      final crossId = match.group(10)?.trim();
+      final idUnificado = (crossId != null && crossId.isNotEmpty)
+          ? crossId
+          : pltfmId;
+
       final novoJogador = JogadorStatus(
         id: match.group(1)!,
         nome: nomeJogador,
@@ -286,11 +339,13 @@ class ServerConnectionService extends ChangeNotifier {
         health: int.parse(match.group(6)!),
         deaths: int.parse(match.group(7)!),
         level: int.parse(match.group(8)!),
-        platformId: match.group(9)!,
-        ping: int.parse(match.group(10)!),
+        platformId: idUnificado,
+        ping: int.parse(match.group(11)!),
         zonaAtual: zonaCalculada,
       );
       PlayerStorageService.instance.registrarOuAtualizar(novoJogador);
+
+      _verificarInvasaoBasePve(novoJogador);
 
       final jogadorAntigo =
           jogadoresHistorico.any((j) => j.id == novoJogador.id)

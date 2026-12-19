@@ -29,3 +29,16 @@ doc/api/
 .flutter-plugins-dependencies
 # Widget Preview related
 .widget_preview/
+sd_dos_bases_db.json
+sd_dos_infracoes_db.json
+sd_dos_players_db.json
+sd_dos_bases_db.json
+sd_dos_bases_db.json
+sd_dos_bases_db.json
+lib/services/server_connection_service(dart).md
+lib/services/infracao_storage_service.dart
+lib/services/player_storage_service(dart).md
+lib/services/base_storage_service(dart).md
+lib/models/log_token(dart).md
+lib/models/base_protecao(dart).md
+lib/apps/logsplit_app(dart).md

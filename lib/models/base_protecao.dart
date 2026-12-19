@@ -23,20 +23,38 @@ class BaseProtecao {
     required this.ehZonaPve,
     List<String>? permitidos,
     DateTime? ultimaAtualizacao,
-  }) : permitidos = permitidos ?? [],
+  }) : permitidos = _inicializarPermitidos(proprietarioId, permitidos),
        ultimaAtualizacao = ultimaAtualizacao ?? DateTime.now();
 
-  /// Gera um ID único por bloco: Ex: "EOS_0002e8..._459_38_743"
+  /// Garante que o proprietário esteja sempre presente na lista de permitidos
+  static List<String> _inicializarPermitidos(
+    String propId,
+    List<String>? listaExistente,
+  ) {
+    final lista = List<String>.from(listaExistente ?? []);
+    final propClean = propId.trim();
+    if (propClean.isNotEmpty &&
+        !lista.any((p) => p.trim().toLowerCase() == propClean.toLowerCase())) {
+      lista.add(propClean);
+    }
+    return lista;
+  }
+
+  /// Verifica se o número Steam / platformId consta na lista de permitidos
+  bool ehPermitido(String playerPlatformId) {
+    final pClean = playerPlatformId.trim().toLowerCase();
+    if (pClean.isEmpty) return false;
+    return permitidos.any((p) => p.trim().toLowerCase() == pClean);
+  }
+
   static String gerarId(String eosId, double x, double y, double z) {
     return '${eosId}_${x.toInt()}_${y.toInt()}_${z.toInt()}';
   }
 
-  /// Retorna [minX, maxX, minZ, maxZ] com base no raio da Land Claim
   List<double> obterRetangulo(double raio) {
     return [x - raio, x + raio, z - raio, z + raio];
   }
 
-  /// Verifica se uma coordenada (px, pz) está dentro da área desta base
   bool contemPonto(double px, double pz, double raio) {
     return px >= (x - raio) &&
         px <= (x + raio) &&
